@@ -1,4 +1,4 @@
-const CACHE_NAME = "recipe-app-v6";
+const CACHE_NAME = "recipe-app-v7";
 const CACHE_FILES = [
   "./",
   "./index.html",

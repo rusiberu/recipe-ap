@@ -305,7 +305,11 @@ function extractIngredientTags(ingredientsText) {
 // 見出し分けだけに使う追加の言葉(「鶏もも肉」「豚バラ」なども肉に入れる。タグには使わない)
 const EXTRA_CATEGORY_WORDS = { "肉・魚": ["鶏", "豚", "合びき", "牛こま", "牛もも", "牛バラ", "牛ロース"] };
 
+// 「パン」「鶏」などを含んでいても主食・肉ではないもの(先に「その他」へ回す)
+const NOT_CATEGORIZED_WORDS = ["パン粉", "鶏がら", "フライパン"];
+
 function getItemCategory(text) {
+  if (NOT_CATEGORIZED_WORDS.some((word) => text.includes(word))) return "その他";
   for (const [category, keywords] of Object.entries(INGREDIENT_CATEGORIES)) {
     const words = keywords.concat(EXTRA_CATEGORY_WORDS[category] || []);
     if (words.some((keyword) => text.includes(keyword))) return category;
@@ -513,6 +517,8 @@ function buildCard(recipe) {
     if (!confirm(`「${recipe.name}」を削除しますか?`)) return;
     recipes = recipes.filter((r) => r.id !== recipe.id);
     saveRecipes();
+    // 今フォームで編集中のレシピを消したなら、フォームも空に戻す(消えたレシピを「更新」で復活させないため)
+    if (editingIdInput.value === recipe.id) resetForm();
     renderList();
   });
 
@@ -842,9 +848,12 @@ function isYouTubeUrl(url) {
   }
 }
 
+// 10秒で諦める合図。古いiPhone(iOS15以前)には AbortSignal.timeout が無いので、そのときは付けない
+const timeout10s = () => (typeof AbortSignal !== "undefined" && AbortSignal.timeout ? { signal: AbortSignal.timeout(10000) } : {});
+
 async function fetchYouTubeTitle(url) {
   const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`;
-  const res = await fetch(oembedUrl);
+  const res = await fetch(oembedUrl, timeout10s());
   if (!res.ok) throw new Error("oEmbed request failed");
   const data = await res.json();
   return data.title;
@@ -860,7 +869,7 @@ async function fetchHtmlViaProxies(url) {
   let lastError;
   for (const buildProxyUrl of CORS_PROXIES) {
     try {
-      const res = await fetch(buildProxyUrl(url));
+      const res = await fetch(buildProxyUrl(url), timeout10s());
       if (!res.ok) throw new Error("proxy request failed");
       return await res.text();
     } catch (e) {
@@ -902,7 +911,7 @@ function extractOgFallback(doc) {
 // 失敗することがある。その場合はJina AI Readerという別方式(読みやすいテキストに変換して
 // 返してくれる無料サービス)で再挑戦する
 async function fetchMarkdownViaJinaReader(url) {
-  const res = await fetch(`https://r.jina.ai/${url}`);
+  const res = await fetch(`https://r.jina.ai/${url}`, timeout10s());
   if (!res.ok) throw new Error("jina reader request failed");
   return await res.text();
 }
@@ -1020,6 +1029,7 @@ fetchButton.addEventListener("click", async () => {
   }
 
   fetchMessage.textContent = "読み込み中...";
+  fetchButton.disabled = true; // 読み込み中は二重に押せないようにする(finally で必ず戻す)
   try {
     if (isYouTubeUrl(url)) {
       const title = await fetchYouTubeTitle(url);
@@ -1032,13 +1042,19 @@ fetchButton.addEventListener("click", async () => {
       if (recipe.name) nameInput.value = recipe.name;
       if (recipe.ingredients) ingredientsInput.value = recipe.ingredients;
       if (recipe.steps) stepsInput.value = recipe.steps;
-      fetchMessage.textContent = "レシピ情報を取得しました。内容を確認してください。";
+      if (!recipe.ingredients && !recipe.steps) {
+        fetchMessage.textContent = "料理名だけ取れました。材料と作り方は貼り付けてください。";
+      } else {
+        fetchMessage.textContent = "レシピ情報を取得しました。内容を確認してください。";
+      }
     }
   } catch (e) {
     fetchMessage.textContent = "自動取得できませんでした。レシピのページの文章をコピーして、下の欄に貼り付けてください。";
     // 貼り付け欄を開いて、すぐ貼れるようにする
     pasteHtmlInput.closest("details").open = true;
     pasteHtmlInput.focus();
+  } finally {
+    fetchButton.disabled = false;
   }
 });
 
@@ -1297,6 +1313,8 @@ importDataInput.addEventListener("change", () => {
       importDataInput.value = "";
       return;
     }
+    // 読み込みで一覧が入れ替わるので、編集中だったらフォームも空に戻す(古い中身で上書きしないため)
+    if (editingIdInput.value) resetForm();
     renderList();
     renderShoppingList();
     backupMessage.textContent = "読み込みました。";
