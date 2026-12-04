@@ -85,26 +85,51 @@ function generateId() {
 // (上書きで消さないため)。起動後にバックアップの読み込みへ案内する
 let brokenData = false;
 let brokenNotKept = false; // 壊れた中身を取っておけなかった
-function readSaved(key, empty) {
-  const raw = localStorage.getItem(key);
-  if (!raw) return empty;
+function keepBroken(key, raw) {
+  brokenData = true;
   try {
-    return JSON.parse(raw);
-  } catch (e) {
-    brokenData = true;
-    try {
-      localStorage.setItem(key + "_broken", raw);
-    } catch {
-      // 容量いっぱいなどで取っておけなくても、起動は続ける（お知らせの文を変える）
-      brokenNotKept = true;
-    }
-    return empty;
+    localStorage.setItem(key + "_broken", raw);
+  } catch {
+    // 容量いっぱいなどで取っておけなくても、起動は続ける（お知らせの文を変える）
+    brokenNotKept = true;
   }
 }
 
+// isOk: 読めた中身の形が正しいかを見る関数。形が違うときも「壊れている」として取っておく
+function readSaved(key, empty, isOk) {
+  const raw = localStorage.getItem(key);
+  if (!raw) return empty;
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch (e) {
+    keepBroken(key, raw);
+    return empty;
+  }
+  if (isOk && !isOk(data)) {
+    keepBroken(key, raw);
+    return empty;
+  }
+  return data;
+}
+
+// 1件ぶんのレシピの形をそろえる(★が6以上・チェック欄が配列でない等で一覧が真っ白にならないように)
+function tidyRecipe(r) {
+  const rating = Math.round(Number(r.rating));
+  return {
+    ...r,
+    status: r.status === "made" ? "made" : "interested", // 変な値だと編集でエラーになる
+    ingredients: String(r.ingredients ?? ""),
+    steps: String(r.steps ?? ""),
+    rating: rating >= 1 && rating <= 5 ? rating : undefined,
+    checkedIngredients: Array.isArray(r.checkedIngredients) ? r.checkedIngredients : [],
+  };
+}
+
 function loadRecipes() {
-  const list = readSaved(STORAGE_KEY, []);
-  return Array.isArray(list) ? list : [];
+  return readSaved(STORAGE_KEY, [], Array.isArray)
+    .filter((r) => r && typeof r === "object")
+    .map(tidyRecipe);
 }
 
 // 端末に保存する。失敗したら(容量いっぱいなど)画面に出して false を返す。保存はすべてここを通る
@@ -131,8 +156,7 @@ function saveWeekPlan() {
 }
 
 function loadShoppingList() {
-  const list = readSaved(SHOPPING_LIST_KEY, []);
-  return Array.isArray(list) ? list : [];
+  return readSaved(SHOPPING_LIST_KEY, [], Array.isArray);
 }
 
 function saveShoppingList() {
@@ -1276,13 +1300,7 @@ importDataInput.addEventListener("change", () => {
     // 中の1件がこわれていても一覧が真っ白にならないよう、使えない項目は捨てて形をそろえる
     const cleanRecipes = data.recipes
       .filter((r) => r && typeof r === "object" && typeof r.name === "string")
-      .map((r) => ({
-        ...r,
-        id: r.id || generateId(),
-        status: r.status === "made" ? "made" : "interested", // 変な値だと編集でエラーになる
-        ingredients: String(r.ingredients ?? ""),
-        steps: String(r.steps ?? ""),
-      }));
+      .map((r) => ({ ...tidyRecipe(r), id: r.id || generateId() }));
     const cleanShopping = Array.isArray(data.shoppingList)
       ? data.shoppingList
         .filter((i) => i && typeof i === "object" && typeof i.text === "string")
