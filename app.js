@@ -114,10 +114,17 @@ function readSaved(key, empty, isOk) {
 }
 
 // 1件ぶんのレシピの形をそろえる(★が6以上・チェック欄が配列でない等で一覧が真っ白にならないように)
-function tidyRecipe(r) {
+// id は文字にそろえ、重複なら作り直す(削除や献立の取り違えを防ぐ)。名前・作った日がなくても一覧が止まらないように
+function tidyRecipe(r, usedIds = new Set()) {
   const rating = Math.round(Number(r.rating));
+  let id = r.id === undefined || r.id === null || r.id === "" ? generateId() : String(r.id);
+  if (usedIds.has(id)) id = generateId();
+  usedIds.add(id);
   return {
     ...r,
+    id,
+    name: String(r.name ?? "").trim() || "(名前なし)",
+    createdAt: Number.isFinite(Number(r.createdAt)) ? Number(r.createdAt) : Date.now(),
     status: r.status === "made" ? "made" : "interested", // 変な値だと編集でエラーになる
     ingredients: String(r.ingredients ?? ""),
     steps: String(r.steps ?? ""),
@@ -127,9 +134,12 @@ function tidyRecipe(r) {
 }
 
 function loadRecipes() {
-  return readSaved(STORAGE_KEY, [], Array.isArray)
-    .filter((r) => r && typeof r === "object")
-    .map(tidyRecipe);
+  const usedIds = new Set();
+  const raw = readSaved(STORAGE_KEY, [], Array.isArray).filter((r) => r && typeof r === "object");
+  const list = raw.map((r) => tidyRecipe(r, usedIds));
+  // id を作り直したレシピがあれば1回だけ保存する(読み直すたびに id が変わって献立や編集が外れないように)
+  if (list.some((r, i) => r.id !== raw[i].id)) trySave(STORAGE_KEY, list);
+  return list;
 }
 
 // 端末に保存する。失敗したら(容量いっぱいなど)画面に出して false を返す。保存はすべてここを通る
@@ -145,6 +155,26 @@ function trySave(key, value) {
 
 function saveRecipes() {
   return trySave(STORAGE_KEY, recipes);
+}
+
+// 保存して、失敗したら端末に残っている前の中身を読み直す(画面だけ変わって再読み込みで戻る、を防ぐ)。
+// 保存に失敗したとき端末の中身は変わっていないので、読み直せば変更前に戻る。呼ぶ側は false なら描き直す
+function saveRecipesOrUndo() {
+  if (saveRecipes()) return true;
+  recipes = loadRecipes();
+  return false;
+}
+
+function saveShoppingListOrUndo() {
+  if (saveShoppingList()) return true;
+  shoppingList = loadShoppingList();
+  return false;
+}
+
+function saveWeekPlanOrUndo() {
+  if (saveWeekPlan()) return true;
+  weekPlan = loadWeekPlan();
+  return false;
 }
 
 function loadWeekPlan() {
@@ -192,7 +222,7 @@ function buildShoppingItemRow(item) {
   checkbox.checked = item.checked;
   checkbox.addEventListener("change", () => {
     item.checked = checkbox.checked;
-    saveShoppingList();
+    saveShoppingListOrUndo();
     renderShoppingList();
   });
 
@@ -212,7 +242,7 @@ function buildShoppingItemRow(item) {
   deleteButton.textContent = "×";
   deleteButton.addEventListener("click", () => {
     shoppingList = shoppingList.filter((i) => i.id !== item.id);
-    saveShoppingList();
+    saveShoppingListOrUndo();
     renderShoppingList();
   });
 
@@ -386,7 +416,7 @@ function renderIngredientsChecklist(listEl, recipe, ratio) {
       }
       recipe.checkedIngredients = [...set];
       li.classList.toggle("checked", checkbox.checked);
-      saveRecipes();
+      if (!saveRecipesOrUndo()) renderList();
     });
 
     const span = document.createElement("span");
@@ -466,7 +496,7 @@ function buildCard(recipe) {
   cookCountText.textContent = `作った回数: ${recipe.cookCount || 0}回`;
   cookCountButton.addEventListener("click", () => {
     recipe.cookCount = (recipe.cookCount || 0) + 1;
-    saveRecipes();
+    if (!saveRecipesOrUndo()) return renderList();
     cookCountText.textContent = `作った回数: ${recipe.cookCount}回`;
   });
 
@@ -486,7 +516,7 @@ function buildCard(recipe) {
 
   resetCheckButton.addEventListener("click", () => {
     recipe.checkedIngredients = [];
-    saveRecipes();
+    if (!saveRecipesOrUndo()) return renderList();
     renderIngredientsChecklist(ingredientsListEl, recipe, currentRatio);
   });
 
@@ -501,7 +531,7 @@ function buildCard(recipe) {
     toggleStatusButton.classList.remove("hidden");
     toggleStatusButton.addEventListener("click", () => {
       recipe.status = "made";
-      saveRecipes();
+      saveRecipesOrUndo();
       renderList();
     });
   }
@@ -540,7 +570,7 @@ function buildCard(recipe) {
   card.querySelector(".delete-button").addEventListener("click", () => {
     if (!confirm(`「${recipe.name}」を削除しますか?`)) return;
     recipes = recipes.filter((r) => r.id !== recipe.id);
-    saveRecipes();
+    if (!saveRecipesOrUndo()) return renderList(); // 消せなかったときはフォームもそのまま
     // 今フォームで編集中のレシピを消したなら、フォームも空に戻す(消えたレシピを「更新」で復活させないため)
     if (editingIdInput.value === recipe.id) resetForm();
     renderList();
@@ -734,7 +764,7 @@ shoppingItemInput.addEventListener("keydown", (e) => {
 
 clearCheckedButton.addEventListener("click", () => {
   shoppingList = shoppingList.filter((item) => !item.checked);
-  saveShoppingList();
+  saveShoppingListOrUndo();
   renderShoppingList();
 });
 
@@ -742,7 +772,7 @@ clearAllButton.addEventListener("click", () => {
   if (shoppingList.length === 0) return;
   if (!confirm("買い物リストをすべて削除しますか?")) return;
   shoppingList = [];
-  saveShoppingList();
+  saveShoppingListOrUndo();
   renderShoppingList();
 });
 
@@ -813,7 +843,7 @@ function renderPlannerDays() {
 
     select.addEventListener("change", () => {
       weekPlan[day] = select.value;
-      saveWeekPlan();
+      if (!saveWeekPlanOrUndo()) select.value = weekPlan[day] || ""; // 選ぶ前に戻す
     });
 
     row.appendChild(label);
@@ -1014,13 +1044,24 @@ function findRecipeObject(data) {
     const types = Array.isArray(item["@type"]) ? item["@type"] : [item["@type"]];
     if (types.includes("Recipe")) {
       return {
-        name: item.name || "",
-        ingredients: extractIngredients(item.recipeIngredient),
-        steps: extractSteps(item.recipeInstructions),
+        name: decodeText(item.name || ""),
+        ingredients: decodeText(extractIngredients(item.recipeIngredient)),
+        steps: decodeText(extractSteps(item.recipeInstructions)),
       };
     }
   }
   return null;
+}
+
+// サイトの JSON には「&amp;」「<br>」などが文字のまま入っていることがあるので、ふつうの文字に直す。
+// textarea に入れて .value を読むと記号だけ直る(タグは動かない)。div の innerHTML は使わない
+function decodeText(s) {
+  const text = String(s)
+    .replace(/<br\s*\/?>|<\/p>/gi, "\n") // 改行・段落の終わりは改行にする
+    .replace(/<\/?(p|span|b|strong|em|i|a)(\s[^>]*)?>/gi, ""); // よく混ざるタグだけ消す(「1 < 2」は残す)
+  const box = document.createElement("textarea");
+  box.innerHTML = text;
+  return box.value;
 }
 
 function extractIngredients(list) {
@@ -1147,6 +1188,11 @@ function tickTimer() {
     onTimerFinish();
   }
 }
+
+// 画面を閉じている間はタイマーが止まることがあるので、戻ったらすぐ確かめる(終わっていれば「終了」を出す)
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && timerRunning) tickTimer();
+});
 
 function startTimerInterval() {
   clearInterval(timerIntervalId);
@@ -1298,13 +1344,21 @@ importDataInput.addEventListener("change", () => {
       return;
     }
     // 中の1件がこわれていても一覧が真っ白にならないよう、使えない項目は捨てて形をそろえる
+    const usedRecipeIds = new Set();
     const cleanRecipes = data.recipes
-      .filter((r) => r && typeof r === "object" && typeof r.name === "string")
-      .map((r) => ({ ...tidyRecipe(r), id: r.id || generateId() }));
+      .filter((r) => r && typeof r === "object") // 名前がないものも捨てず「(名前なし)」で残す(起動時と同じ)
+      .map((r) => tidyRecipe(r, usedRecipeIds)); // id のそろえ・重複の作り直しも tidyRecipe の中
+    const usedItemIds = new Set();
     const cleanShopping = Array.isArray(data.shoppingList)
       ? data.shoppingList
         .filter((i) => i && typeof i === "object" && typeof i.text === "string")
-        .map((i) => ({ ...i, id: i.id || generateId() })) // 削除は id で見分けるので必ず付ける
+        .map((i) => {
+          // 削除は id で見分けるので、必ず付けて重複もなくす
+          let id = i.id ? String(i.id) : generateId();
+          if (usedItemIds.has(id)) id = generateId();
+          usedItemIds.add(id);
+          return { ...i, id };
+        })
       : [];
     const cleanWeekPlan = data.weekPlan && typeof data.weekPlan === "object" && !Array.isArray(data.weekPlan)
       ? data.weekPlan
