@@ -350,9 +350,18 @@ const INGREDIENT_CATEGORIES = {
 
 const INGREDIENT_TAGS = Object.values(INGREDIENT_CATEGORIES).flat();
 
+// 12/9 夜勤報告の採用：「パン粉→パン」「玉ねぎ→ねぎも」を出さない・「鶏もも肉」「豚バラ」も肉のタグに
 function extractIngredientTags(ingredientsText) {
   if (!ingredientsText) return [];
-  return INGREDIENT_TAGS.filter((tag) => ingredientsText.includes(tag));
+  const hasOnion = ingredientsText.includes("玉ねぎ");
+  // 先に「パン粉」「フライパン」「玉ねぎ」などを取り除いてから探す
+  let text = ingredientsText;
+  NOT_CATEGORIZED_WORDS.concat(["玉ねぎ"]).forEach((word) => { text = text.split(word).join("、"); });
+  return INGREDIENT_TAGS.filter((tag) =>
+    tag === "玉ねぎ" ? hasOnion
+    : tag === "鶏肉" ? text.includes("鶏")
+    : tag === "豚肉" ? text.includes("豚")
+    : text.includes(tag));
 }
 
 // 買い物リストの項目テキストから、どのカテゴリ見出しの下に並べるかを判定する
@@ -360,7 +369,7 @@ function extractIngredientTags(ingredientsText) {
 const EXTRA_CATEGORY_WORDS = { "肉・魚": ["鶏", "豚", "合びき", "牛こま", "牛もも", "牛バラ", "牛ロース"] };
 
 // 「パン」「鶏」などを含んでいても主食・肉ではないもの(先に「その他」へ回す)
-const NOT_CATEGORIZED_WORDS = ["パン粉", "鶏がら", "フライパン"];
+const NOT_CATEGORIZED_WORDS = ["パン粉", "鶏がら", "鶏ガラ", "フライパン"];
 
 function getItemCategory(text) {
   if (NOT_CATEGORIZED_WORDS.some((word) => text.includes(word))) return "その他";
@@ -382,9 +391,15 @@ function splitIngredientLines(ingredients) {
 // あくまで自由記述テキストへのベストエフォートな置換であり、完璧な計算は保証しない
 function scaleIngredientLine(line, ratio) {
   if (!ratio || ratio === 1) return line;
-  return line.replace(/\d+\/\d+|\d+(?:\.\d+)?/g, (match) => {
+  // 全角数字は半角にそろえてから計算する。「1と1/2」は1つの数(1.5)として倍にする(12/9 夜勤報告の採用)
+  line = line.replace(/[０-９／．]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+  return line.replace(/\d+\s*と\s*\d+\/\d+|\d+\/\d+|\d+(?:\.\d+)?/g, (match) => {
     let value;
-    if (match.includes("/")) {
+    const mixed = match.match(/^(\d+)\s*と\s*(\d+)\/(\d+)$/);
+    if (mixed) {
+      const [, w, n, d] = mixed.map(Number);
+      value = d ? w + n / d : w;
+    } else if (match.includes("/")) {
       const [n, d] = match.split("/").map(Number);
       value = d ? n / d : n;
     } else {
@@ -577,8 +592,8 @@ function buildCard(recipe) {
   });
 
   card.dataset.id = recipe.id;
-  card.dataset.name = recipe.name.toLowerCase();
-  card.dataset.ingredients = (recipe.ingredients || "").toLowerCase();
+  card.dataset.name = normSearch(recipe.name);
+  card.dataset.ingredients = normSearch(recipe.ingredients);
   card.dataset.status = recipe.status;
 
   return card;
@@ -610,8 +625,13 @@ sortSelect.addEventListener("change", () => {
   renderList();
 });
 
+// 検索の表記ゆれをそろえる：全角/半角・大文字/小文字・カタカナ→ひらがな(12/9 夜勤報告の採用)
+function normSearch(s) {
+  return (s || "").normalize("NFKC").toLowerCase().replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
+}
+
 function applyFilters() {
-  const keyword = searchBox.value.trim().toLowerCase();
+  const keyword = normSearch(searchBox.value.trim());
   listEl.querySelectorAll(".card").forEach((card) => {
     const matchesKeyword =
       !keyword || card.dataset.name.includes(keyword) || card.dataset.ingredients.includes(keyword);
