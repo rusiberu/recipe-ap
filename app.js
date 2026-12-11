@@ -68,6 +68,11 @@ const SHOPPING_LIST_KEY = "recipe_app_shopping_list_v1";
 // アップデート通知を出す前に、このブラウザで一度もレシピを保存したことがないか(初めて使う人か)を覚えておく
 const isFirstRun = localStorage.getItem(STORAGE_KEY) === null;
 
+// 壊れたデータの印。読み込み(下の3行)より前に作っておく(後ろにあると、壊れていたとき起動で止まる・12/10)
+let brokenData = false;
+let brokenNotKept = false; // 壊れた中身を取っておけなかった
+const brokenNames = []; // 読めなかったもの(レシピ・買い物リスト・献立)。お知らせに名前を出す(12/10 夜勤報告の採用)
+
 let recipes = loadRecipes();
 let weekPlan = loadWeekPlan();
 let shoppingList = loadShoppingList();
@@ -83,10 +88,11 @@ function generateId() {
 
 // 保存データを読む。壊れていて読めないときは、壊れた中身を「〜_broken」に取っておいてから空で始める
 // (上書きで消さないため)。起動後にバックアップの読み込みへ案内する
-let brokenData = false;
-let brokenNotKept = false; // 壊れた中身を取っておけなかった
+// (brokenData などの入れ物は、読み込みより前に作っておく必要があるので「let recipes = loadRecipes()」の上にある)
 function keepBroken(key, raw) {
   brokenData = true;
+  const name = { [STORAGE_KEY]: "レシピ", [WEEK_PLAN_KEY]: "献立", [SHOPPING_LIST_KEY]: "買い物リスト" }[key] || key;
+  if (!brokenNames.includes(name)) brokenNames.push(name);
   try {
     localStorage.setItem(key + "_broken", raw);
   } catch {
@@ -666,12 +672,19 @@ function resizeImageFile(file, maxWidth = 800, quality = 0.7) {
 photoInput.addEventListener("change", async () => {
   const file = photoInput.files[0];
   if (!file) return;
+  // 縮めている間に「追加」を押すと写真なしで保存されるので、その間は押せなくする(12/10 夜勤報告の採用)
+  const label = submitButton.textContent;
+  submitButton.disabled = true;
+  submitButton.textContent = "写真を準備中…";
   try {
     pendingPhotoDataUrl = await resizeImageFile(file);
     photoPreview.src = pendingPhotoDataUrl;
     photoPreviewRow.classList.remove("hidden");
   } catch (e) {
     alert("写真の読み込みに失敗しました。別の写真でお試しください。");
+  } finally {
+    submitButton.disabled = false;
+    submitButton.textContent = label;
   }
 });
 
@@ -1005,11 +1018,18 @@ function stripMarkdownNoise(text) {
 function extractMarkdownSection(markdown, headingPattern) {
   const lines = markdown.split("\n");
   let capturing = false;
+  let level = 0; // 「材料」見出しの # の数。これより深い小見出し(「### たれ」など)は止めずに続ける(12/10 夜勤報告の採用)
   const captured = [];
   for (const line of lines) {
-    if (/^#{1,3}\s/.test(line)) {
+    const head = line.match(/^(#{1,6})\s/);
+    if (head) {
+      if (capturing && head[1].length > level) {
+        captured.push(line.replace(/^#+\s*/, "■")); // 小見出しは「■たれ」の形で残す
+        continue;
+      }
       if (capturing) break;
-      capturing = headingPattern.test(line);
+      capturing = head[1].length <= 3 && headingPattern.test(line);
+      level = head[1].length;
       continue;
     }
     if (capturing) captured.push(line);
@@ -1527,7 +1547,7 @@ function maybeNudgeBackup() {
 // 保存データが壊れていて読めなかったとき
 function showBrokenDataNotice() {
   showNotice("⚠ 保存データが読めませんでした", [
-    "この端末に保存されていたデータが壊れていて読めなかったので、空の状態で開きました。",
+    `読めなかったのは「${brokenNames.join("・")}」です。ここだけ空の状態で開きました（ほかは無事です）。`,
     "書き出したバックアップファイルがあれば、「データのバックアップ」の「読み込む」から戻せます。",
     brokenNotKept ? "(容量がいっぱいで、読めなかったデータは取っておけませんでした)" : "(読めなかったデータは、消さずに別に取ってあります)",
   ]);
