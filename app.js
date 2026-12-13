@@ -841,15 +841,19 @@ randomPickButton.addEventListener("click", () => {
 // --- 週間献立プランナー ---
 
 function renderPlannerDays() {
-  const validIds = new Set(recipes.map((r) => r.id));
-  let changed = false;
-  DAY_NAMES.forEach((day) => {
-    if (weekPlan[day] && !validIds.has(weekPlan[day])) {
-      weekPlan[day] = "";
-      changed = true;
-    }
-  });
-  if (changed) saveWeekPlan();
+  // 消したレシピの曜日を空にする。ただしレシピが読めなかった日・0件の日は掃除しない
+  // （全部「消えたレシピ」に見えて、献立まで空で保存されてしまうため・12/13 夜勤報告の採用）
+  if (!brokenData && recipes.length > 0) {
+    const validIds = new Set(recipes.map((r) => String(r.id))); // 古いデータのidが数字でも合うように文字でそろえる
+    let changed = false;
+    DAY_NAMES.forEach((day) => {
+      if (weekPlan[day] && !validIds.has(String(weekPlan[day]))) {
+        weekPlan[day] = "";
+        changed = true;
+      }
+    });
+    if (changed) saveWeekPlan();
+  }
 
   plannerDaysEl.innerHTML = "";
   DAY_NAMES.forEach((day) => {
@@ -870,7 +874,7 @@ function renderPlannerDays() {
       const option = document.createElement("option");
       option.value = recipe.id;
       option.textContent = recipe.name;
-      if (weekPlan[day] === recipe.id) option.selected = true;
+      if (String(weekPlan[day]) === String(recipe.id)) option.selected = true;
       select.appendChild(option);
     });
 
@@ -897,7 +901,7 @@ buildShoppingListButton.addEventListener("click", () => {
   DAY_NAMES.forEach((day) => {
     const recipeId = weekPlan[day];
     if (!recipeId) return;
-    const recipe = recipes.find((r) => r.id === recipeId);
+    const recipe = recipes.find((r) => String(r.id) === String(recipeId));
     if (!recipe) return;
     const lines = splitIngredientLines(recipe.ingredients);
     if (lines.length === 0) return;
@@ -1346,7 +1350,9 @@ exportDataButton.addEventListener("click", () => {
   };
   const blob = new Blob([JSON.stringify(backupData, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
-  const dateStr = new Date().toISOString().slice(0, 10);
+  // ファイル名はスマホの日付で作る（toISOStringは世界標準時なので、日本の朝9時までは前日になってしまう）
+  const now = new Date();
+  const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   const a = document.createElement("a");
   a.href = url;
   a.download = `recipe-app-backup-${dateStr}.json`;
