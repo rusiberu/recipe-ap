@@ -1117,18 +1117,29 @@ function extractIngredients(list) {
 function extractSteps(instructions) {
   if (!instructions) return "";
   if (typeof instructions === "string") return instructions;
-  if (Array.isArray(instructions)) {
-    return instructions
-      .map((step, index) => {
-        if (typeof step === "string") return `${index + 1}. ${step}`;
-        if (step.text) return `${index + 1}. ${step.text}`;
-        if (step.itemListElement) return extractSteps(step.itemListElement);
-        return "";
-      })
-      .filter(Boolean)
-      .join("\n");
-  }
-  return "";
+  if (!Array.isArray(instructions)) return "";
+  // 「下準備」「本番」のようにグループ分けされたサイトでも、番号は最後まで通しで振る。
+  // グループ名は「■下準備」の形で残す
+  const lines = [];
+  let n = 0;
+  const walk = (list) => list.forEach((step) => {
+    if (typeof step === "string") lines.push(`${++n}. ${step}`);
+    else if (step && step.text) lines.push(`${++n}. ${step.text}`);
+    else if (step && step.itemListElement) {
+      if (step.name) lines.push(`■${step.name}`);
+      walk([].concat(step.itemListElement));
+    }
+  });
+  walk(instructions);
+  return lines.join("\n");
+}
+
+// 読み込みを待つ間に文字を打っていたら、黙って上書きせずに聞く(欄が空なら聞かない)
+function okToReplace(inputs) {
+  if (inputs.every((i) => !i.value.trim())) return true;
+  if (confirm("取れました。今の入力を置き換えますか？")) return true;
+  fetchMessage.textContent = "取り込みをやめました。今の入力はそのままです。";
+  return false;
 }
 
 fetchButton.addEventListener("click", async () => {
@@ -1144,11 +1155,13 @@ fetchButton.addEventListener("click", async () => {
     if (isYouTubeUrl(url)) {
       const title = await fetchYouTubeTitle(url);
       if (!title) throw new Error("no title");
+      if (!okToReplace([nameInput])) return;
       nameInput.value = title;
       fetchMessage.textContent = "動画タイトルを取得しました。材料・作り方は手入力してください。";
     } else {
       const recipe = await fetchRecipeSiteData(url);
       if (!recipe) throw new Error("no recipe data");
+      if (!okToReplace([nameInput, ingredientsInput, stepsInput])) return;
       if (recipe.name) nameInput.value = recipe.name;
       if (recipe.ingredients) ingredientsInput.value = recipe.ingredients;
       if (recipe.steps) stepsInput.value = recipe.steps;
@@ -1438,6 +1451,7 @@ importDataInput.addEventListener("change", () => {
       importDataInput.value = "";
       return;
     }
+    brokenData = false; // 読み込みに成功したので「壊れた印」は外す(献立の掃除が動くように)
     // 読み込みで一覧が入れ替わるので、編集中だったらフォームも空に戻す(古い中身で上書きしないため)
     if (editingIdInput.value) resetForm();
     renderList();
