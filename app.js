@@ -1342,6 +1342,9 @@ toggleBackupButton.addEventListener("click", () => {
 });
 
 exportDataButton.addEventListener("click", () => {
+  // レシピが0件(読めなかった・まだ無い)のときは、空のバックアップで前のファイルを上書きしないよう先に聞く(12/15 夜勤報告の採用)
+  const isEmpty = recipes.length === 0;
+  if (isEmpty && !confirm("いまレシピが0件です（読めなかったか、まだ登録がありません）。\nこのまま空のファイルを書き出しますか？")) return;
   const backupData = {
     recipes,
     weekPlan,
@@ -1355,12 +1358,15 @@ exportDataButton.addEventListener("click", () => {
   const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   const a = document.createElement("a");
   a.href = url;
-  a.download = `recipe-app-backup-${dateStr}.json`;
+  a.download = `recipe-app-backup-${dateStr}${isEmpty ? "-empty" : ""}.json`; // 空のときは名前を変えて、いつものファイルを上書きしない
   a.click();
   // iPhoneでは保存の画面を閉じても「書き出した」ことになってしまうので、保存できたか聞いてから記録する
   setTimeout(() => {
     URL.revokeObjectURL(url);
-    if (confirm("バックアップのファイルは保存できましたか？\n(できていなければ「キャンセル」)")) {
+    if (isEmpty) {
+      // 空のファイルは「書き出し済み」に数えない(バックアップのすすめは出たままにする)
+      backupMessage.textContent = "空のファイルを書き出しました（バックアップの記録には残していません）。";
+    } else if (confirm("バックアップのファイルは保存できましたか？\n(できていなければ「キャンセル」)")) {
       backupMessage.textContent = "書き出しました。";
       localStorage.setItem(LAST_EXPORT_KEY, new Date().toISOString());
     } else {
