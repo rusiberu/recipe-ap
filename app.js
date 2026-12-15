@@ -471,7 +471,8 @@ function buildCard(recipe) {
     tagButton.className = "tag-button";
     tagButton.textContent = tag;
     tagButton.addEventListener("click", () => {
-      searchBox.value = tag;
+      // 「鶏肉」「豚肉」タグは「鶏もも肉」「豚バラ」にも付くので、検索は「鶏」「豚」で探す(そのレシピ自身が消えないように・12/15 夜勤報告の採用)
+      searchBox.value = tag === "鶏肉" ? "鶏" : tag === "豚肉" ? "豚" : tag;
       applyFilters();
     });
     tagsEl.appendChild(tagButton);
