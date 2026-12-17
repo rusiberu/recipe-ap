@@ -192,7 +192,20 @@ function saveWeekPlan() {
 }
 
 function loadShoppingList() {
-  return readSaved(SHOPPING_LIST_KEY, [], Array.isArray);
+  const list = readSaved(SHOPPING_LIST_KEY, [], Array.isArray);
+  // text のない項目が混ざっていると一覧の描き出しで止まるので、使えない項目だけ外す
+  // 残りは無事なので「読み込むで戻せます」のお知らせは出さない(古いバックアップで巻き戻さないため)。
+  // 元の中身は「_broken」に控えてから、外したあとの一覧をすぐ保存する(毎回外し直さないため)
+  const good = list.filter((i) => i && typeof i === "object" && typeof i.text === "string");
+  if (good.length !== list.length) {
+    try {
+      localStorage.setItem(SHOPPING_LIST_KEY + "_broken", localStorage.getItem(SHOPPING_LIST_KEY));
+      localStorage.setItem(SHOPPING_LIST_KEY, JSON.stringify(good));
+    } catch {
+      // 容量いっぱいなどで保存できなくても、外した一覧で起動は続ける
+    }
+  }
+  return good;
 }
 
 function saveShoppingList() {
@@ -375,7 +388,7 @@ function extractIngredientTags(ingredientsText) {
 const EXTRA_CATEGORY_WORDS = { "肉・魚": ["鶏", "豚", "合びき", "牛こま", "牛もも", "牛バラ", "牛ロース"] };
 
 // 「パン」「鶏」などを含んでいても主食・肉ではないもの(先に「その他」へ回す)
-const NOT_CATEGORIZED_WORDS = ["パン粉", "鶏がら", "鶏ガラ", "フライパン"];
+const NOT_CATEGORIZED_WORDS = ["パン粉", "鶏がら", "鶏ガラ", "フライパン", "米酢", "米油", "米みそ", "米味噌", "米麹", "米こうじ", "そばつゆ"];
 
 function getItemCategory(text) {
   if (NOT_CATEGORIZED_WORDS.some((word) => text.includes(word))) return "その他";
@@ -639,12 +652,19 @@ function normSearch(s) {
 
 function applyFilters() {
   const keyword = normSearch(searchBox.value.trim());
+  let shown = 0;
   listEl.querySelectorAll(".card").forEach((card) => {
     const matchesKeyword =
       !keyword || card.dataset.name.includes(keyword) || card.dataset.ingredients.includes(keyword);
     const matchesStatus = currentStatusFilter === "all" || card.dataset.status === currentStatusFilter;
-    card.classList.toggle("hidden-by-filter", !(matchesKeyword && matchesStatus));
+    const show = matchesKeyword && matchesStatus;
+    card.classList.toggle("hidden-by-filter", !show);
+    if (show) shown++;
   });
+  // 0件のときは何も出ないと壊れたように見えるので、1行だけ出す
+  const emptyMessage = document.getElementById("emptyMessage");
+  emptyMessage.textContent = recipes.length === 0 ? "まだレシピがありません。" : "見つかりませんでした。";
+  emptyMessage.classList.toggle("hidden", shown > 0);
 }
 
 // --- 写真添付(任意。localStorageの容量を圧迫しないよう、保存前に縮小・圧縮する) ---
@@ -1375,8 +1395,8 @@ exportDataButton.addEventListener("click", () => {
   a.download = `recipe-app-backup-${dateStr}${isEmpty ? "-empty" : ""}.json`; // 空のときは名前を変えて、いつものファイルを上書きしない
   a.click();
   // iPhoneでは保存の画面を閉じても「書き出した」ことになってしまうので、保存できたか聞いてから記録する
+  setTimeout(() => URL.revokeObjectURL(url), 30000); // 保存の準備が遅い端末のため、書き出し用の住所は30秒あとに消す
   setTimeout(() => {
-    URL.revokeObjectURL(url);
     if (isEmpty) {
       // 空のファイルは「書き出し済み」に数えない(バックアップのすすめは出たままにする)
       backupMessage.textContent = "空のファイルを書き出しました（バックアップの記録には残していません）。";
@@ -1430,7 +1450,12 @@ importDataInput.addEventListener("change", () => {
       ? data.weekPlan
       : {};
 
-    if (!confirm("今のデータを上書きして読み込みますか?この操作は元に戻せません。")) {
+    // 件数を見せてから聞く。読み込む側が0件で今あるときは、さらに強く聞く
+    if (!confirm(`今のレシピ${recipes.length}件を、読み込むレシピ${cleanRecipes.length}件で上書きします。よろしいですか?この操作は元に戻せません。`)) {
+      importDataInput.value = "";
+      return;
+    }
+    if (cleanRecipes.length === 0 && recipes.length > 0 && !confirm(`読み込むレシピは0件です。今の${recipes.length}件が全部消えます。本当に空にしますか?`)) {
       importDataInput.value = "";
       return;
     }

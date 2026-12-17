@@ -1,11 +1,11 @@
 // 版を上げるときは5か所の数字をそろえる：ここの CACHE_NAME・下の style.css と app.js の「?v=」・index.html の style.css と app.js の「?v=」
 // （?v= があると、古い画面は古い app.js、新しい画面は新しい app.js を取りに行くので、新旧が混ざらない・12/13）
-const CACHE_NAME = "recipe-app-v15";
+const CACHE_NAME = "recipe-app-v16";
 const CACHE_FILES = [
   "./",
   "./index.html",
-  "./style.css?v=15",
-  "./app.js?v=15",
+  "./style.css?v=16",
+  "./app.js?v=16",
   "./manifest.json",
   "./icons/icon-192.png",
   "./icons/icon-512.png",

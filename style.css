@@ -720,6 +720,12 @@ body {
   display: none !important;
 }
 
+.empty-message {
+  text-align: center;
+  color: #777;
+  margin: 24px 16px;
+}
+
 .filter-bar {
   max-width: 500px;
   margin: 0 auto 12px;
