@@ -581,6 +581,11 @@ function buildCard(recipe) {
       copyMessageEl.textContent = "材料が登録されていません。";
       return;
     }
+    // 人数を変えると材料の文字が変わるので、同じ料理の材料がもう入っていたら足さない(二重を防ぐ・12/19)
+    if (shoppingList.some((item) => !item.checked && item.source === recipe.name)) { // 買い終わった行は数えない
+      copyMessageEl.textContent = "この料理はもう買い物リストに入っています。人数を変えたときは、先にリストから消してください。";
+      return;
+    }
     const added = addShoppingItems(lines, recipe.name);
     if (added === -1) copyMessageEl.textContent = "追加できませんでした。";
     else if (added === 0) copyMessageEl.textContent = "すでに買い物リストに追加ずみです。";
@@ -1210,7 +1215,17 @@ parsePasteButton.addEventListener("click", () => {
 
   // ページのソース(HTML)ならそこから、ふつうの文章なら「材料」「作り方」の見出しで分けて読む
   const looksLikeHtml = /<html|<head|<script|<meta/i.test(html);
-  const recipe = (looksLikeHtml && parseRecipeHtml(html)) || parseRecipeText(html);
+  // HTMLから料理名しか取れなかったときは、文章読みも試してから料理名だけに戻る(自動取得と同じ考え方・12/19)
+  // ソースのときは、タグを外した本文を文章読みに渡し、料理名はHTMLから取れた名前を優先する
+  const fromHtml = looksLikeHtml ? parseRecipeHtml(html) : null;
+  const plain = looksLikeHtml
+    ? html.replace(/<(script|style)[\s\S]*?<\/\1>/gi, "").replace(/<br\s*\/?>|<\/(p|div|li|h\d|tr|dt|dd)>/gi, "\n").replace(/<[^>]+>/g, "")
+    : html;
+  const fromText = parseRecipeText(plain);
+  const recipe =
+    (fromHtml && (fromHtml.ingredients || fromHtml.steps) && fromHtml) ||
+    (fromText && fromHtml ? { ...fromText, name: fromHtml.name || fromText.name } : fromText) ||
+    fromHtml;
   if (!recipe) {
     fetchMessage.textContent = "貼り付けた内容からは読み取れませんでした。「材料」「作り方」が入っているか確かめてください。";
     return;
@@ -1342,7 +1357,7 @@ presetButtons.forEach((btn) => {
 
 timerStartCustomButton.addEventListener("click", () => {
   const minutes = Number(timerCustomMinutes.value);
-  if (!minutes || minutes <= 0) return;
+  if (!minutes || Math.round(minutes * 60) < 1) return; // 1秒に満たない値はすぐ「終了」になるので始めない
   setAndStartTimer(minutes);
 });
 
@@ -1445,10 +1460,10 @@ importDataInput.addEventListener("change", () => {
           usedItemIds.add(id);
           return { ...i, id };
         })
-      : [];
+      : shoppingList; // ファイルに買い物リストが無いとき(古い形)は、今のリストを残す(黙って空にしない・12/19)
     const cleanWeekPlan = data.weekPlan && typeof data.weekPlan === "object" && !Array.isArray(data.weekPlan)
       ? data.weekPlan
-      : {};
+      : weekPlan; // 献立も同じ
 
     // 件数を見せてから聞く。読み込む側が0件で今あるときは、さらに強く聞く
     if (!confirm(`今のレシピ${recipes.length}件を、読み込むレシピ${cleanRecipes.length}件で上書きします。よろしいですか?この操作は元に戻せません。`)) {
