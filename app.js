@@ -215,13 +215,14 @@ function saveShoppingList() {
 // 同じ材料・同じ出どころのものがもうあれば足さない(献立から2回押しても二重にならない)。足した数を返す
 // save=false のときは保存しない(献立のように何回か足してから、呼ぶ側で1回だけ保存する)
 // 保存に失敗したら足した分を戻して -1 を返す
-function addShoppingItems(lines, source, save = true) {
+// recipeId は「どのレシピから入れたか」(同じ名前のレシピや、名前を直したあとも見分けられるように・12/21)
+function addShoppingItems(lines, source, save = true, recipeId = null) {
   const before = shoppingList.slice();
   let added = 0;
   lines.forEach((text) => {
     const exists = shoppingList.some((item) => item.text === text && item.source === (source || null));
     if (exists) return;
-    shoppingList.push({ id: generateId(), text, checked: false, source: source || null });
+    shoppingList.push({ id: generateId(), text, checked: false, source: source || null, recipeId });
     added++;
   });
   if (save && added > 0 && !saveShoppingList()) {
@@ -380,12 +381,13 @@ function extractIngredientTags(ingredientsText) {
     tag === "玉ねぎ" ? hasOnion
     : tag === "鶏肉" ? text.includes("鶏")
     : tag === "豚肉" ? text.includes("豚")
+    : tag === "ひき肉" ? /[ひび]き肉|挽き?肉/.test(text) // 「合いびき肉」「挽肉」も(12/21 夜勤報告の採用)
     : text.includes(tag));
 }
 
 // 買い物リストの項目テキストから、どのカテゴリ見出しの下に並べるかを判定する
 // 見出し分けだけに使う追加の言葉(「鶏もも肉」「豚バラ」なども肉に入れる。タグには使わない)
-const EXTRA_CATEGORY_WORDS = { "肉・魚": ["鶏", "豚", "合びき", "牛こま", "牛もも", "牛バラ", "牛ロース"] };
+const EXTRA_CATEGORY_WORDS = { "肉・魚": ["鶏", "豚", "合いびき", "合びき", "びき肉", "挽肉", "挽き肉", "牛こま", "牛もも", "牛バラ", "牛ロース", "牛薄切り"] };
 
 // 「パン」「鶏」などを含んでいても主食・肉ではないもの(先に「その他」へ回す)
 const NOT_CATEGORIZED_WORDS = ["パン粉", "鶏がら", "鶏ガラ", "フライパン", "米酢", "米油", "米みそ", "米味噌", "米麹", "米こうじ", "そばつゆ"];
@@ -582,11 +584,13 @@ function buildCard(recipe) {
       return;
     }
     // 人数を変えると材料の文字が変わるので、同じ料理の材料がもう入っていたら足さない(二重を防ぐ・12/19)
-    if (shoppingList.some((item) => !item.checked && item.source === recipe.name)) { // 買い終わった行は数えない
+    // 献立から入れた分も見る。recipeId のない前からの行は料理名で見る(12/21)
+    const fromThis = (item) => item.recipeId ? String(item.recipeId) === String(recipe.id) : (item.source === recipe.name || String(item.source).endsWith(`: ${recipe.name}`));
+    if (shoppingList.some((item) => !item.checked && fromThis(item))) { // 買い終わった行は数えない
       copyMessageEl.textContent = "この料理はもう買い物リストに入っています。人数を変えたときは、先にリストから消してください。";
       return;
     }
-    const added = addShoppingItems(lines, recipe.name);
+    const added = addShoppingItems(lines, recipe.name, true, recipe.id);
     if (added === -1) copyMessageEl.textContent = "追加できませんでした。";
     else if (added === 0) copyMessageEl.textContent = "すでに買い物リストに追加ずみです。";
     else copyMessageEl.textContent = `${added}件を買い物リストに追加しました。`;
@@ -764,6 +768,7 @@ form.addEventListener("submit", (e) => {
   } else {
     recipes.push({ id: generateId(), createdAt: Date.now(), cookCount: 0, ...recipeData });
   }
+  const savedId = editingIdInput.value || recipes[recipes.length - 1].id;
 
   if (!saveRecipes()) {
     recipes = before;
@@ -772,7 +777,17 @@ form.addEventListener("submit", (e) => {
   }
 
   resetForm();
+  // 絞り込み中でも保存したレシピが見えるように、検索とタブを戻してそのカードへ(12/21 夜勤報告の採用)
+  searchBox.value = "";
+  tabButtons.forEach((b) => b.classList.toggle("active", b.dataset.status === "all"));
+  currentStatusFilter = "all";
   renderList();
+  const savedCard = listEl.querySelector(`.card[data-id="${savedId}"]`);
+  if (savedCard) {
+    savedCard.scrollIntoView({ behavior: "smooth", block: "center" });
+    savedCard.classList.add("highlight");
+    setTimeout(() => savedCard.classList.remove("highlight"), 1600);
+  }
 });
 
 cancelEditButton.addEventListener("click", resetForm);
@@ -933,7 +948,7 @@ buildShoppingListButton.addEventListener("click", () => {
     if (lines.length === 0) return;
 
     hasMenu = true;
-    addedCount += addShoppingItems(lines, `${day}: ${recipe.name}`, false);
+    addedCount += addShoppingItems(lines, `${day}: ${recipe.name}`, false, recipe.id);
   });
 
   // 保存は全部足してから1回だけ(失敗のお知らせが何回も出ないように)
