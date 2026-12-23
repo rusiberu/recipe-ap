@@ -371,18 +371,28 @@ const INGREDIENT_CATEGORIES = {
 const INGREDIENT_TAGS = Object.values(INGREDIENT_CATEGORIES).flat();
 
 // 12/9 夜勤報告の採用：「パン粉→パン」「玉ねぎ→ねぎも」を出さない・「鶏もも肉」「豚バラ」も肉のタグに
+// 「ニンジン」「人参」も「にんじん」として比べる(カタカナ→ひらがな・漢字の言いかえ。12/23 夜勤報告の採用)
+const INGREDIENT_ALIASES = [["人参", "にんじん"], ["茄子", "なす"], ["玉葱", "玉ねぎ"], ["たまねぎ", "玉ねぎ"], ["長葱", "長ねぎ"], ["葱", "ねぎ"],
+  ["馬鈴薯", "じゃがいも"], ["胡瓜", "きゅうり"], ["椎茸", "しいたけ"], ["大蒜", "にんにく"]];
+// 「つなぎ」は「ツナ」に当たらないよう先に取り除く(12/23 見直し部)
+function normIng(s) {
+  let t = normSearch(s).split("つなぎ").join("、");
+  INGREDIENT_ALIASES.forEach(([from, to]) => { t = t.split(from).join(to); });
+  return t;
+}
+
 function extractIngredientTags(ingredientsText) {
   if (!ingredientsText) return [];
-  const hasOnion = ingredientsText.includes("玉ねぎ");
+  let text = normIng(ingredientsText);
+  const hasOnion = text.includes("玉ねぎ");
   // 先に「パン粉」「フライパン」「玉ねぎ」などを取り除いてから探す
-  let text = ingredientsText;
-  NOT_CATEGORIZED_WORDS.concat(["玉ねぎ"]).forEach((word) => { text = text.split(word).join("、"); });
+  NOT_CATEGORIZED_WORDS.concat(["玉ねぎ"]).forEach((word) => { text = text.split(normIng(word)).join("、"); });
   return INGREDIENT_TAGS.filter((tag) =>
     tag === "玉ねぎ" ? hasOnion
     : tag === "鶏肉" ? text.includes("鶏")
     : tag === "豚肉" ? text.includes("豚")
     : tag === "ひき肉" ? /[ひび]き肉|挽き?肉/.test(text) // 「合いびき肉」「挽肉」も(12/21 夜勤報告の採用)
-    : text.includes(tag));
+    : text.includes(normIng(tag)));
 }
 
 // 買い物リストの項目テキストから、どのカテゴリ見出しの下に並べるかを判定する
@@ -390,13 +400,14 @@ function extractIngredientTags(ingredientsText) {
 const EXTRA_CATEGORY_WORDS = { "肉・魚": ["鶏", "豚", "合いびき", "合びき", "びき肉", "挽肉", "挽き肉", "牛こま", "牛もも", "牛バラ", "牛ロース", "牛薄切り"] };
 
 // 「パン」「鶏」などを含んでいても主食・肉ではないもの(先に「その他」へ回す)
-const NOT_CATEGORIZED_WORDS = ["パン粉", "鶏がら", "鶏ガラ", "フライパン", "米酢", "米油", "米みそ", "米味噌", "米麹", "米こうじ", "そばつゆ"];
+const NOT_CATEGORIZED_WORDS = ["パン粉", "鶏がら", "鶏ガラ", "フライパン", "米酢", "米油", "米みそ", "米味噌", "米麹", "米こうじ", "そばつゆ", "スイカ"];
 
 function getItemCategory(text) {
-  if (NOT_CATEGORIZED_WORDS.some((word) => text.includes(word))) return "その他";
+  text = normIng(text);
+  if (NOT_CATEGORIZED_WORDS.some((word) => text.includes(normIng(word)))) return "その他";
   for (const [category, keywords] of Object.entries(INGREDIENT_CATEGORIES)) {
     const words = keywords.concat(EXTRA_CATEGORY_WORDS[category] || []);
-    if (words.some((keyword) => text.includes(keyword))) return category;
+    if (words.some((keyword) => text.includes(normIng(keyword)))) return category;
   }
   return "その他";
 }
@@ -948,6 +959,11 @@ buildShoppingListButton.addEventListener("click", () => {
     if (lines.length === 0) return;
 
     hasMenu = true;
+    // カードの「買い物リストへ」で先に入れた分(まだ買っていない)があれば、その料理は足さない(二重を防ぐ・12/23 夜勤報告の採用)
+    // 献立どうし(同じ料理を2日)は2回分買う意味なので、今までどおり足す
+    const fromCard = (item) => !item.checked && !DAY_NAMES.some((d) => String(item.source).startsWith(`${d}: `)) &&
+      (item.recipeId ? String(item.recipeId) === String(recipe.id) : item.source === recipe.name);
+    if (shoppingList.some(fromCard)) return;
     addedCount += addShoppingItems(lines, `${day}: ${recipe.name}`, false, recipe.id);
   });
 
@@ -1256,10 +1272,15 @@ parsePasteButton.addEventListener("click", () => {
 // 料理名は「材料」より上の最初の行(長すぎる行は飛ばす)
 function parseRecipeText(text) {
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  const isIngHead = (l) => /^[【\[■●◆]?\s*材料/.test(l) && l.length <= 20;
-  const isStepHead = (l) => /^[【\[■●◆]?\s*(作り方|手順|つくりかた)/.test(l) && l.length <= 20;
-  const ingAt = lines.findIndex(isIngHead);
-  const stepAt = lines.findIndex(isStepHead);
+  // 見出しは「材料」「材料(2人分)」「【作り方】」の形だけ。「材料を混ぜる」「作り方のコツ」は見出しにしない(12/23 夜勤報告の採用)
+  const isIngHead = (l) => /^[【\[■●◆]?\s*材料\s*([】\]（(〔:：【［＜<・/]|\d|$)/.test(l) && l.length <= 20;
+  const isStepHead = (l) => /^[【\[■●◆]?\s*(作り方|手順|つくりかた)\s*([】\]（(〔:：]|$)/.test(l) && l.length <= 20;
+  const isHead = (l) => isIngHead(l) || isStepHead(l);
+  // ページの上の目次(「材料」「作り方」が続けて並ぶ行)は飛ばし、すぐ下に中身がある見出しを使う
+  const hasBody = (i) => i + 1 < lines.length && !isHead(lines[i + 1]);
+  const ingAt = lines.findIndex((l, i) => isIngHead(l) && hasBody(i));
+  let stepAt = lines.findIndex((l, i) => i > ingAt && isStepHead(l) && hasBody(i));
+  if (stepAt < 0) stepAt = lines.findIndex((l, i) => isStepHead(l) && hasBody(i));
   if (ingAt < 0 && stepAt < 0) return null;
 
   const ingEnd = stepAt > ingAt ? stepAt : lines.length;
