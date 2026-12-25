@@ -220,7 +220,8 @@ function addShoppingItems(lines, source, save = true, recipeId = null) {
   const before = shoppingList.slice();
   let added = 0;
   lines.forEach((text) => {
-    const exists = shoppingList.some((item) => item.text === text && item.source === (source || null));
+    // 買い終えた行(チェック済み)は数えない。来週また同じ料理を入れられるように(12/25 夜勤報告の採用)
+    const exists = shoppingList.some((item) => !item.checked && item.text === text && item.source === (source || null));
     if (exists) return;
     shoppingList.push({ id: generateId(), text, checked: false, source: source || null, recipeId });
     added++;
@@ -491,7 +492,10 @@ function buildCard(recipe) {
   }
 
   const tagsEl = card.querySelector(".card-tags");
-  extractIngredientTags(recipe.ingredients).forEach((tag) => {
+  const tags = extractIngredientTags(recipe.ingredients);
+  // タグの名前で検索したときは、このタグがついたレシピも出す(「合いびき肉」「挽肉」が「ひき肉」タグで消えないように・12/25)
+  card.dataset.tags = tags.map(normSearch).join("|");
+  tags.forEach((tag) => {
     const tagButton = document.createElement("button");
     tagButton.type = "button";
     tagButton.className = "tag-button";
@@ -675,7 +679,8 @@ function applyFilters() {
   let shown = 0;
   listEl.querySelectorAll(".card").forEach((card) => {
     const matchesKeyword =
-      !keyword || card.dataset.name.includes(keyword) || card.dataset.ingredients.includes(keyword);
+      !keyword || card.dataset.name.includes(keyword) || card.dataset.ingredients.includes(keyword)
+      || (card.dataset.tags || "").split("|").includes(keyword);
     const matchesStatus = currentStatusFilter === "all" || card.dataset.status === currentStatusFilter;
     const show = matchesKeyword && matchesStatus;
     card.classList.toggle("hidden-by-filter", !show);
